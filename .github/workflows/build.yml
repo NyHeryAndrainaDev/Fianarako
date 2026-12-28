@@ -1,81 +1,38 @@
-name: Build Windows
+name: Build APK
 
-# Place Fianarako_E*.zip (le zip tel quel, sans le decompresser) a la racine du depot,
-# ou lance le workflow a la main. Le workflow decompresse le zip lui-meme.
+# Le dépôt contient seulement Fianarako_Android.zip (tel quel) et ce fichier.
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  apk:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Décompresser le zip
+        run: unzip -q Fianarako_Android.zip
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
-      - name: Trouver et decompresser le zip du projet
-        shell: python
-        run: |
-          import glob, os, re, zipfile
-          zips = glob.glob("Fianarako_E*.zip")
-          if zips:
-              key = lambda p: int(re.search(r"_E(\d+)", p).group(1))
-              z = max(zips, key=key)
-              print("Zip utilise :", z)
-              os.makedirs("_src", exist_ok=True)
-              zipfile.ZipFile(z).extractall("_src")
-          else:
-              print("Aucun zip : le depot contient directement le projet.")
-              os.makedirs("_src", exist_ok=True)
-          # racine du projet = dossier contenant launcher.py (avec ou sans dossier racine dans le zip)
-          roots = [os.path.dirname(p) for p in glob.glob("_src/**/launcher.py", recursive=True)]
-          if not roots and os.path.exists("launcher.py"):
-              roots = ["."]
-          assert roots, "launcher.py introuvable"
-          root = min(roots, key=len)
-          with open(os.environ["GITHUB_ENV"], "a") as f:
-              f.write("PROJECT_DIR=" + root + "\n")
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
 
-      - name: Dependances
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: pip install -r requirements-desktop.txt
-
-      - name: Icone
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: python packaging/make_icon.py
-
-      - name: Tests
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          python tools/test_e1.py
-          python tools/test_e2.py
-          python tools/test_e6.py
-          python tools/test_e7.py
-          python tools/test_e8.py
-
-      - name: PyInstaller
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: pyinstaller packaging/fianarako.spec --noconfirm
-
-      - name: Test de fumee de l'executable
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          $p = Start-Process -FilePath dist\Fianarako\Fianarako.exe -ArgumentList "--smoke-test" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "smoke-test en echec ($($p.ExitCode))" }
-
-      - name: Installateur Inno Setup
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss
+      - name: Compiler l'APK
+        working-directory: Fianarako_Android
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Fianarako-Windows
-          path: |
-            ${{ env.PROJECT_DIR }}/installer/*.exe
-            ${{ env.PROJECT_DIR }}/dist/Fianarako
+          name: Fianarako-APK
+          path: Fianarako_Android/app/build/outputs/apk/release/*.apk
